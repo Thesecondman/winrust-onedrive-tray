@@ -1,0 +1,8 @@
+name = "OneDrive Tray"
+description = "Restore native OneDrive icons on the WinRust topbar, refresh them and check process and pin status from search. Runs on demand. Chinese interface. Windows x64."
+category = "Mods"
+version = "1.0.0"
+download = "https://github.com/Thesecondman/winrust-onedrive-tray/releases/download/v1.0.0/winrust-onedrive-tray-windows-x64.zip"
+sha256 = "edbb484bb35a0b5a6e80936d3d1c70e59dada39570de2212b7cc17d2998d4dd5"
+icon = "icon.png"
+permissions = ["Installs per-user WinRust commands and a Rust executable", "Reads Windows tray preferences and updates the user pin list and undo file", "Checks processes and sends TaskbarCreated to OneDrive windows in the same session", "Show and restore may request UAC to edit only the machine-wide hide_onedrive option in topbar.cfg"]
