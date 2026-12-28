@@ -1,8 +1,8 @@
 name = "OneDrive Tray"
-description = "Restore native OneDrive icons on the WinRust topbar, refresh them and check process and pin status from search. Runs on demand. Chinese interface. Windows x64."
+description = "Restore and refresh native OneDrive tray icons on WinRust with rollback-safe config edits, bilingual UI, and cleanup support."
 category = "Mods"
-version = "1.0.0"
-download = "https://github.com/Thesecondman/winrust-onedrive-tray/releases/download/v1.0.0/winrust-onedrive-tray-windows-x64.zip"
-sha256 = "edbb484bb35a0b5a6e80936d3d1c70e59dada39570de2212b7cc17d2998d4dd5"
+version = "1.1.0"
+download = "https://github.com/Thesecondman/winrust-onedrive-tray/releases/download/v1.1.0/winrust-onedrive-tray-windows-x64.zip"
+sha256 = "c4206a1dbcc282b9312ed41812e4194ac2bd86bb89fd1fd2964e1ef4ab990e72"
 icon = "icon.png"
-permissions = ["Installs per-user WinRust commands and a Rust executable", "Reads Windows tray preferences and updates the user pin list and undo file", "Checks processes and sends TaskbarCreated to OneDrive windows in the same session", "Show and restore may request UAC to edit only the machine-wide hide_onedrive option in topbar.cfg"]
+permissions = ["Installs per-user WinRust commands and a Rust executable", "Reads WinRust language settings and the Windows UI language", "Reads Windows tray preferences, uses a per-user lock, and updates the pin list and undo file", "Checks process names and IDs in the current session, sends TaskbarCreated only to OneDrive account windows, and verifies tray icon registration", "Show and restore may request UAC to edit only the machine-wide hide_onedrive option in topbar.cfg"]

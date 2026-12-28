@@ -102,3 +102,95 @@ fn missing_key_is_reversible_without_losing_later_edits() -> Result<()> {
         Ok(())
     })
 }
+
+#[test]
+fn overlapping_operations_are_blocked_until_the_lock_is_released() -> Result<()> {
+    fixture(|s| {
+        let lock_path = s.pins.with_file_name("winrust-onedrive-tray.lock");
+        let first = s.lock()?;
+        assert!(s.lock().is_err());
+        drop(first);
+        assert!(!lock_path.exists());
+        let third = s.lock()?;
+        drop(third);
+        Ok(())
+    })
+}
+
+#[test]
+fn failed_config_change_restores_previous_undo_record() -> Result<()> {
+    fixture(|s| {
+        let config = "hide_onedrive=1\nsize=14\n";
+        let pins = format!("other.exe\n{PIN}\n");
+        fs::write(&s.config, config)?;
+        fs::write(&s.pins, pins.as_bytes())?;
+        s.save(&State {
+            undo: Undo::Unset,
+            added_pin: true,
+            created_list: false,
+            initial_list: String::new(),
+            had_newline: true,
+        })?;
+        assert!(s.show(|_| Err("access denied".into())).is_err());
+        assert_eq!(fs::read_to_string(&s.config)?, config);
+        assert_eq!(fs::read_to_string(&s.pins)?, pins);
+        let state = s.state()?;
+        assert_eq!(state.undo, Undo::Unset);
+        assert!(state.added_pin);
+        Ok(())
+    })
+}
+
+#[test]
+fn failed_undo_save_rolls_back_a_new_pin() -> Result<()> {
+    fixture(|s| {
+        fs::write(&s.config, "hide_onedrive=0\n")?;
+        fs::write(&s.pins, "other.exe")?;
+        fs::create_dir_all(s.state.parent().unwrap())?;
+        let blocker = s.state.with_extension(format!("{}.tmp", process::id()));
+        fs::write(&blocker, "keep")?;
+        assert!(s.show(|op| edit_config(&s.config, op)).is_err());
+        assert_eq!(fs::read_to_string(&s.pins)?, "other.exe");
+        assert_eq!(fs::read_to_string(&s.config)?, "hide_onedrive=0\n");
+        assert!(!s.state.exists());
+        fs::remove_file(blocker)?;
+        Ok(())
+    })
+}
+
+#[test]
+fn failed_restore_keeps_the_undo_record_for_a_retry() -> Result<()> {
+    fixture(|s| {
+        fs::write(&s.config, "size=14\n")?;
+        fs::write(&s.pins, "other.exe\n")?;
+        s.show(|op| edit_config(&s.config, op))?;
+        assert!(s.restore(|_| Err("access denied".into())).is_err());
+        assert_eq!(fs::read_to_string(&s.config)?, "hide_onedrive=0\nsize=14\n");
+        assert_eq!(fs::read_to_string(&s.pins)?, format!("other.exe\n{PIN}"));
+        assert_eq!(s.state()?.undo, Undo::Unset);
+        assert!(s.state()?.added_pin);
+        s.restore(|op| edit_config(&s.config, op))?;
+        assert_eq!(fs::read_to_string(&s.config)?, "size=14\n");
+        assert_eq!(fs::read_to_string(&s.pins)?, "other.exe\n");
+        assert!(!s.state.exists());
+        Ok(())
+    })
+}
+
+#[test]
+fn cleanup_without_topbar_config_does_not_call_elevated_edit() -> Result<()> {
+    fixture(|s| {
+        fs::write(&s.pins, format!("other.exe\n{PIN}"))?;
+        s.save(&State {
+            undo: Undo::Remove,
+            added_pin: true,
+            created_list: false,
+            initial_list: String::new(),
+            had_newline: false,
+        })?;
+        s.restore(|_| panic!("must not edit missing topbar.cfg"))?;
+        assert_eq!(fs::read_to_string(&s.pins)?, "other.exe");
+        assert!(!s.state.exists());
+        Ok(())
+    })
+}

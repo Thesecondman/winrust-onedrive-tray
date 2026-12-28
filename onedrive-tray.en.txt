@@ -1,0 +1,3 @@
+# OneDrive Tray | Thesecondman
+command OneDrive Show or refresh tray icons = "%APPDATA%\WinRust\mods\data\onedrive-tray.exe" show
+command OneDrive Check status = "%APPDATA%\WinRust\mods\data\onedrive-tray.exe" status

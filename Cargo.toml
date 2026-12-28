@@ -1,6 +1,6 @@
 [package]
 name = "onedrive-tray"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/Thesecondman/winrust-onedrive-tray"
@@ -11,11 +11,12 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 windows-sys = { version = "0.61.2", features = [
     "Win32_Foundation", "Win32_Globalization", "Win32_Security", "Win32_System_Registry", "Win32_System_RemoteDesktop",
-    "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"
+    "Win32_System_Threading", "Win32_Storage_FileSystem", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"
 ] }
 
 [profile.release]
-opt-level = "s"
-lto = "thin"
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
 strip = true
 panic = "abort"

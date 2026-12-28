@@ -1,4 +1,4 @@
-use crate::Result;
+use crate::{Result, lang::tr};
 use std::{
     env,
     ffi::{OsStr, OsString},
@@ -10,8 +10,11 @@ use std::{
 };
 use windows_sys::{
     Win32::{
-        Foundation::{CloseHandle, ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_ITEMS, WAIT_OBJECT_0},
+        Foundation::{
+            CloseHandle, ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_ITEMS, HWND, RECT, WAIT_OBJECT_0,
+        },
         Globalization::lstrcmpiW,
+        Storage::FileSystem::MoveFileW,
         System::{
             Registry::*,
             RemoteDesktop::*,
@@ -24,6 +27,20 @@ use windows_sys::{
 
 fn wide(s: &OsStr) -> Vec<u16> {
     s.encode_wide().chain(Some(0)).collect()
+}
+
+// Unlike fs::rename, MoveFileW will never replace a destination that appeared meanwhile.
+pub fn move_new(from: &Path, to: &Path) -> Result<()> {
+    if unsafe {
+        MoveFileW(
+            wide(from.as_os_str()).as_ptr(),
+            wide(to.as_os_str()).as_ptr(),
+        )
+    } == 0
+    {
+        return Err(io::Error::last_os_error().into());
+    }
+    Ok(())
 }
 
 pub fn dialog(text: &str, flags: MESSAGEBOX_STYLE) -> i32 {
@@ -51,16 +68,17 @@ pub fn topbar_dir() -> Result<PathBuf> {
         )
     };
     if hr != 0 {
-        return Err(format!("找不到 Program Files ({hr:#x})").into());
+        return Err(format!(
+            "{} ({hr:#x})",
+            tr("找不到 Program Files", "Cannot locate Program Files")
+        )
+        .into());
     }
-    let end = buf
-        .iter()
-        .position(|&c| c == 0)
-        .ok_or("Program Files 路径过长")?;
+    let end = buf.iter().position(|&c| c == 0).ok_or(tr(
+        "Program Files 路径过长",
+        "Program Files path is too long.",
+    ))?;
     let dir = PathBuf::from(OsString::from_wide(&buf[..end])).join("topbar");
-    if !dir.join("topbar.exe").is_file() {
-        return Err("请先安装 WinRust topbar。".into());
-    }
     Ok(dir)
 }
 
@@ -86,7 +104,11 @@ pub fn elevate(arg: &str) -> Result<()> {
             && code == 0;
         CloseHandle(info.hProcess);
         if !ok {
-            return Err("无法更新 topbar.cfg，请检查配置格式和管理员权限。".into());
+            return Err(tr(
+                "无法更新 topbar.cfg，请检查配置格式和管理员权限。",
+                "Cannot update topbar.cfg. Check its format and administrator permissions.",
+            )
+            .into());
         }
     }
     Ok(())
@@ -119,33 +141,108 @@ pub fn clients() -> Result<Vec<u32>> {
     Ok(ids)
 }
 
-pub fn refresh(ids: &[u32]) -> Result<usize> {
-    let mut sent = 0;
+// Observed on the Windows OneDrive desktop client for both personal and work accounts.
+// The account suffix varies. The window must still belong to a local OneDrive process.
+const ACCOUNT_CLASS: &str = "SkyDrive Class Name {090B42FF-7B26-4416-99B6-CB17896CF07C}";
+const ICON_ID: u32 = 501;
+
+fn account_class(name: &str) -> bool {
+    name.strip_prefix(ACCOUNT_CLASS)
+        .is_some_and(|tail| tail.is_empty() || tail.starts_with('-'))
+}
+
+fn registered(hwnd: HWND) -> bool {
+    let key = NOTIFYICONIDENTIFIER {
+        cbSize: size_of::<NOTIFYICONIDENTIFIER>() as u32,
+        hWnd: hwnd,
+        uID: ICON_ID,
+        ..Default::default()
+    };
+    let mut rect = RECT::default();
+    let hr = unsafe { Shell_NotifyIconGetRect(&key, &mut rect) };
+    hr >= 0 && rect.right > rect.left && rect.bottom > rect.top
+}
+
+fn owner(hwnd: HWND) -> u32 {
+    let mut pid = 0;
     unsafe {
-        let msg = RegisterWindowMessageW(w!("TaskbarCreated"));
-        if msg == 0 {
-            return Err(io::Error::last_os_error().into());
-        }
-        // OneDrive may use a message-only window. Never broadcast to other apps.
-        for parent in [null_mut(), HWND_MESSAGE] {
-            let mut hwnd = null_mut();
-            loop {
-                hwnd = FindWindowExW(parent, hwnd, null(), null());
-                if hwnd.is_null() {
-                    break;
-                }
-                let mut pid = 0;
-                GetWindowThreadProcessId(hwnd, &mut pid);
-                if ids.contains(&pid) && PostMessageW(hwnd, msg, 0, 0) != 0 {
-                    sent += 1;
-                }
+        GetWindowThreadProcessId(hwnd, &mut pid);
+    }
+    pid
+}
+
+fn targets(ids: &[u32]) -> Vec<(HWND, u32)> {
+    let mut windows = Vec::new();
+    if ids.is_empty() {
+        return windows;
+    }
+    let mut buf = [0; 256];
+    unsafe {
+        let mut hwnd = null_mut();
+        loop {
+            hwnd = FindWindowExW(null_mut(), hwnd, null(), null());
+            if hwnd.is_null() {
+                break;
+            }
+            let pid = owner(hwnd);
+            if !ids.contains(&pid) {
+                continue;
+            }
+            let n = GetClassNameW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
+            if n > 0 && account_class(&String::from_utf16_lossy(&buf[..n as usize])) {
+                windows.push((hwnd, pid));
             }
         }
     }
-    if sent == 0 {
-        return Err("OneDrive 尚未就绪，请稍后刷新。".into());
+    windows
+}
+
+fn confirmed(targets: &[(HWND, u32)]) -> usize {
+    targets
+        .iter()
+        .filter(|&&(h, pid)| owner(h) == pid && registered(h))
+        .count()
+}
+
+pub fn icon_count(ids: &[u32]) -> usize {
+    confirmed(&targets(ids))
+}
+
+pub fn refresh(ids: &[u32]) -> Result<(usize, usize)> {
+    let msg = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
+    if msg == 0 {
+        return Err(io::Error::last_os_error().into());
     }
-    Ok(sent)
+    let mut sent = targets(ids);
+    sent.retain(|&(h, pid)| owner(h) == pid && unsafe { PostMessageW(h, msg, 0, 0) != 0 });
+    if sent.is_empty() {
+        return Err(tr(
+            "未找到可刷新的 OneDrive 账户窗口，请稍后重试。",
+            "No OneDrive account window accepted a refresh. Try again shortly.",
+        )
+        .into());
+    }
+    // A successful PostMessage only confirms queuing. Check the shell separately.
+    let mut count = 0;
+    for _ in 0..5 {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        count = confirmed(&sent);
+        if count == sent.len() {
+            break;
+        }
+    }
+    Ok((sent.len(), count))
+}
+
+#[test]
+fn only_account_windows_receive_requests() {
+    assert!(account_class(&format!("{ACCOUNT_CLASS}-Personal")));
+    assert!(account_class(&format!("{ACCOUNT_CLASS}-Business2")));
+    assert!(!account_class("OneDriveReactNativeWin32WindowClass"));
+    assert!(!account_class(
+        "SkyDrive Class Name {026CC316-C268-4EAC-B8FB-AA51BFE323E2}"
+    ));
+    assert!(!account_class("IME"));
 }
 
 fn reg_text(key: HKEY, sub: *const u16, value: *const u16) -> Option<String> {
